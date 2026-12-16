@@ -28,10 +28,11 @@ async def hourly(
 @router.get("/metrics/daily")
 async def daily(
     days: int = Query(default=30, ge=1, le=180),
+    end_date: date | None = None,
     shop: Shop = Depends(resolve_shop),
     session: AsyncSession = Depends(get_session),
 ):
-    return await metrics.daily(session, shop, days)
+    return await metrics.daily(session, shop, days, end_date)
 
 
 @router.get("/products/top")
@@ -51,3 +52,22 @@ async def recent_orders(
     session: AsyncSession = Depends(get_session),
 ):
     return await metrics.recent_orders(session, shop, limit)
+
+
+@router.get("/orders/by-date")
+async def orders_by_date(
+    order_date: date | None = Query(default=None, alias="date"),
+    status: str | None = Query(default=None, min_length=1, max_length=32),
+    shop: Shop = Depends(resolve_shop),
+    session: AsyncSession = Depends(get_session),
+):
+    return await metrics.orders_by_date(session, shop, order_date, status)
+
+
+@router.get("/revisions/summary")
+async def revision_summary(
+    period: str = Query(default="month", pattern="^(week|month|3_months|6_months)$"),
+    shop: Shop = Depends(resolve_shop),
+    session: AsyncSession = Depends(get_session),
+):
+    return await metrics.revision_summary(session, shop, period)

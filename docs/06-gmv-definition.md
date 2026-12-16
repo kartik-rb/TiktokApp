@@ -30,6 +30,9 @@ The hourly analytics sync stores TikTok's own daily GMV in `shop_daily_metrics`.
 - The **analytics_api** value for a closed day when it exists.
 - The **computed** value for today, and for any day analytics doesn't cover.
 
+Historical analytics values are frozen after `ANALYTICS_FREEZE_AFTER_DAYS` (15 days by default). Once an
+older closed day is stored, later analytics syncs retain that snapshot while recent days continue to refresh.
+
 Each point carries a `source` field, so the UI can mark it.
 
 ## Reconciling with Seller Center

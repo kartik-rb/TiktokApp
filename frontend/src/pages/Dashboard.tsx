@@ -1,14 +1,36 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import type { Daily, Hourly, Live, RecentOrders, Shop, SyncSettings, TopProducts } from '../api'
+import type { Daily, Hourly, Live, Shop, SyncSettings } from '../api'
 import { api, withShop } from '../api'
 import { DailyChart, HourlyChart } from '../components/Charts'
 import { Kpi } from '../components/Kpi'
-import { ago, dateTime, money, num } from '../format'
+import { OrderPanels } from '../components/OrderPanels'
+import { ago, money, num } from '../format'
 
 const DEFAULT_REFRESH_MS = Number(import.meta.env.VITE_REFRESH_MS) || 10_000
 const SYNC_OPTIONS = [5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600]
+type DailyPeriod = 'yesterday' | 'week' | 'month' | '3_months' | '6_months'
+const DAILY_PERIODS: { value: DailyPeriod; label: string; days: number }[] = [
+  { value: 'yesterday', label: 'Yesterday', days: 1 },
+  { value: 'week', label: 'Last 7 days', days: 7 },
+  { value: 'month', label: 'Last month', days: 30 },
+  { value: '3_months', label: 'Last 3 months', days: 90 },
+  { value: '6_months', label: 'Last 6 months', days: 180 },
+]
 const fmtInterval = (s: number) => (s < 60 ? `${s} sec` : s < 3600 ? `${s / 60} min` : `${s / 3600} h`)
+
+function shopLocalDate(timeZone: string, offsetDays = 0): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date())
+  const value = (type: string) => Number(parts.find((part) => part.type === type)?.value)
+  return new Date(Date.UTC(value('year'), value('month') - 1, value('day') + offsetDays))
+    .toISOString()
+    .slice(0, 10)
+}
 
 function SyncIntervalControl() {
   const qc = useQueryClient()
@@ -67,15 +89,24 @@ function LiveBadge({ fresh }: { fresh: boolean }) {
 export function Dashboard({ shop }: { shop: Shop }) {
   const qc = useQueryClient()
   const id = shop.id
+  const [dailyPeriod, setDailyPeriod] = useState<DailyPeriod>('month')
   const syncCfg = useQuery({ queryKey: ['sync-settings'], queryFn: () => api<SyncSettings>('/api/settings/sync') })
   const syncSecs = syncCfg.data?.order_sync_interval_seconds
   // Refresh the screen as often as the backend syncs, between 5 s and 30 s.
   const LIVE_MS = syncSecs ? Math.min(30_000, Math.max(5_000, syncSecs * 1000)) : DEFAULT_REFRESH_MS
   const live = useQuery({ queryKey: ['live', id], queryFn: () => api<Live>(withShop('/api/metrics/live', id)), refetchInterval: LIVE_MS })
   const hourly = useQuery({ queryKey: ['hourly', id], queryFn: () => api<Hourly>(withShop('/api/metrics/hourly', id)), refetchInterval: LIVE_MS })
-  const daily = useQuery({ queryKey: ['daily', id], queryFn: () => api<Daily>(withShop('/api/metrics/daily', id, 'days=30')), refetchInterval: 5 * 60_000 })
-  const top = useQuery({ queryKey: ['top', id], queryFn: () => api<TopProducts>(withShop('/api/products/top', id, 'limit=10')), refetchInterval: LIVE_MS })
-  const recent = useQuery({ queryKey: ['recent', id], queryFn: () => api<RecentOrders>(withShop('/api/orders/recent', id, 'limit=15')), refetchInterval: LIVE_MS })
+  const selectedDailyPeriod = DAILY_PERIODS.find((period) => period.value === dailyPeriod)!
+  const dailyEndDate = dailyPeriod === 'yesterday' ? shopLocalDate(shop.timezone, -1) : undefined
+  const daily = useQuery({
+    queryKey: ['daily', id, dailyPeriod],
+    queryFn: () => api<Daily>(withShop(
+      '/api/metrics/daily',
+      id,
+      `days=${selectedDailyPeriod.days}${dailyEndDate ? `&end_date=${dailyEndDate}` : ''}`,
+    )),
+    refetchInterval: 5 * 60_000,
+  })
   const syncNow = useMutation({
     mutationFn: () => api(withShop('/api/sync/run', id), { method: 'POST' }),
     onSuccess: () => setTimeout(() => qc.invalidateQueries(), 4000),
@@ -127,63 +158,9 @@ export function Dashboard({ shop }: { shop: Shop }) {
       )}
 
       {hourly.data && <HourlyChart data={hourly.data} />}
-      {daily.data && <DailyChart data={daily.data} />}
+      {daily.data && <DailyChart data={daily.data} period={dailyPeriod} onPeriodChange={setDailyPeriod} />}
 
-      <div className="grid gap-4 grid-cols-1 lg:grid-cols-2">
-        <div className="card p-4">
-          <h2 className="font-semibold mb-3">Top products today</h2>
-          {top.data && top.data.products.length === 0 && <div className="muted text-sm">No sales yet today.</div>}
-          {top.data && top.data.products.length > 0 && (
-            <table className="data">
-              <thead>
-                <tr>
-                  <th>Product</th>
-                  <th className="num">Units</th>
-                  <th className="num">Orders</th>
-                  <th className="num">GMV</th>
-                </tr>
-              </thead>
-              <tbody>
-                {top.data.products.map((p) => (
-                  <tr key={p.product_id ?? p.product_name}>
-                    <td className="max-w-72 truncate" title={p.product_name ?? ''}>{p.product_name ?? p.product_id}</td>
-                    <td className="num">{num(p.units)}</td>
-                    <td className="num">{num(p.orders)}</td>
-                    <td className="num">{money(p.gmv, cur)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-
-        <div className="card p-4">
-          <h2 className="font-semibold mb-3">Recent orders</h2>
-          {recent.data && recent.data.orders.length === 0 && <div className="muted text-sm">No orders synced yet.</div>}
-          {recent.data && recent.data.orders.length > 0 && (
-            <table className="data">
-              <thead>
-                <tr>
-                  <th>Placed</th>
-                  <th>Status</th>
-                  <th>Items</th>
-                  <th className="num">Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recent.data.orders.map((o) => (
-                  <tr key={o.order_id} title={o.order_id}>
-                    <td className="whitespace-nowrap">{dateTime(o.create_time, shop.timezone)}</td>
-                    <td className="text-xs">{o.status.replaceAll('_', ' ').toLowerCase()}</td>
-                    <td className="max-w-56 truncate" title={o.products.join(', ')}>{o.units} · {o.products[0] ?? '—'}</td>
-                    <td className="num">{money(o.total_amount, o.currency)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
+      <OrderPanels shop={shop} />
     </div>
   )
 }

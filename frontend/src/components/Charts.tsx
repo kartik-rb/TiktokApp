@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import type { Daily, Hourly } from '../api'
 import { money, num } from '../format'
 
@@ -9,7 +9,6 @@ interface TipProps {
   active?: boolean
   payload?: ReadonlyArray<{ payload?: unknown }>
 }
-
 function ViewToggle({ table, onChange }: { table: boolean; onChange: (t: boolean) => void }) {
   return (
     <div className="flex gap-1">
@@ -106,51 +105,77 @@ export function HourlyChart({ data }: { data: Hourly }) {
   )
 }
 
-export function DailyChart({ data }: { data: Daily }) {
+type DailyPeriod = 'yesterday' | 'week' | 'month' | '3_months' | '6_months'
+
+const DAILY_PERIOD_LABELS: Record<DailyPeriod, string> = {
+  yesterday: 'Yesterday',
+  week: 'Last 7 days',
+  month: 'Last month',
+  '3_months': 'Last 3 months',
+  '6_months': 'Last 6 months',
+}
+
+export function DailyChart({
+  data,
+  period,
+  onPeriodChange,
+}: {
+  data: Daily
+  period: DailyPeriod
+  onPeriodChange: (period: DailyPeriod) => void
+}) {
   const [table, setTable] = useState(false)
   const cur = data.currency
-  const rows = data.days.map((d) => ({ ...d, label: d.date.slice(5) }))
+  const rows = data.days.map((d) => ({
+    ...d,
+    label: d.date.slice(5),
+    orderGmv: d.computed_gmv,
+  }))
 
   return (
     <div className="card p-4">
       <div className="flex items-start justify-between gap-4 mb-3">
         <div>
-          <h2 className="font-semibold">Daily GMV — last {rows.length} days</h2>
-          <div className="text-sm muted flex gap-4 mt-1">
-            <span>
-              <span className="swatch" style={{ background: 'var(--series-1)', height: 10, width: 10 }} />
-              Official (TikTok analytics)
-            </span>
-            <span>
-              <span className="swatch" style={{ background: 'var(--series-1-soft)', height: 10, width: 10 }} />
-              Computed from orders
-            </span>
-          </div>
+          <h2 className="font-semibold">Daily order GMV — {DAILY_PERIOD_LABELS[period]}</h2>
+          <div className="text-sm muted mt-1">Computed from orders synced from TikTok</div>
         </div>
-        <ViewToggle table={table} onChange={setTable} />
+        <div className="flex items-center gap-2 flex-wrap justify-end">
+          <select
+            className="btn"
+            aria-label="Daily order GMV period"
+            value={period}
+            onChange={(event) => onPeriodChange(event.target.value as DailyPeriod)}
+          >
+            {Object.entries(DAILY_PERIOD_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+          <ViewToggle table={table} onChange={setTable} />
+        </div>
       </div>
+      {data.history_start_date && (
+        <p className="text-xs muted mb-2">
+          Synced order history starts {data.history_start_date}; earlier dates may not be available.
+        </p>
+      )}
       {table ? (
         <div className="max-h-72 overflow-auto">
           <table className="data">
             <thead>
               <tr>
                 <th>Date</th>
-                <th className="num">GMV</th>
+                <th className="num">Order GMV</th>
                 <th className="num">Orders</th>
-                <th>Source</th>
-                <th className="num">Computed</th>
-                <th className="num">Official</th>
+                <th className="num">Units</th>
               </tr>
             </thead>
             <tbody>
               {[...rows].reverse().map((r) => (
                 <tr key={r.date}>
                   <td>{r.date}</td>
-                  <td className="num">{money(r.gmv, cur)}</td>
-                  <td className="num">{num(r.orders)}</td>
-                  <td>{r.source === 'analytics_api' ? 'official' : 'computed'}</td>
-                  <td className="num">{money(r.computed_gmv, cur)}</td>
-                  <td className="num">{money(r.official_gmv, cur)}</td>
+                  <td className="num">{money(r.orderGmv, cur)}</td>
+                  <td className="num">{num(r.computed_orders)}</td>
+                  <td className="num">{num(r.computed_units)}</td>
                 </tr>
               ))}
             </tbody>
@@ -170,21 +195,14 @@ export function DailyChart({ data }: { data: Daily }) {
                 return (
                   <div className="chart-tooltip">
                     <div className="font-medium mb-1">{p.date}</div>
-                    <div>GMV: {money(p.gmv, cur)}</div>
-                    <div>Orders: {num(p.orders)}</div>
-                    <div className="muted">{p.source === 'analytics_api' ? 'Official TikTok analytics' : 'Computed from orders'}</div>
-                    {p.official_gmv != null && p.source === 'analytics_api' && (
-                      <div className="muted">Computed: {money(p.computed_gmv, cur)}</div>
-                    )}
+                    <div>Order GMV: {money(p.orderGmv, cur)}</div>
+                    <div>Orders: {num(p.computed_orders)}</div>
+                    <div>Units: {num(p.computed_units)}</div>
                   </div>
                 )
               }}
             />
-            <Bar dataKey="gmv" radius={[4, 4, 0, 0]} maxBarSize={28} isAnimationActive={false}>
-              {rows.map((r) => (
-                <Cell key={r.date} fill={r.source === 'analytics_api' ? 'var(--series-1)' : 'var(--series-1-soft)'} />
-              ))}
-            </Bar>
+            <Bar dataKey="orderGmv" fill="var(--series-1-soft)" radius={[4, 4, 0, 0]} maxBarSize={28} isAnimationActive={false} />
           </BarChart>
         </ResponsiveContainer>
       )}

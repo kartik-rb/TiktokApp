@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     order_sync_interval_seconds: int = 10
     analytics_sync_interval_seconds: int = 3600
     token_refresh_interval_seconds: int = 21600
+    analytics_freeze_after_days: int = 15
     backfill_days: int = 30
     sync_overlap_seconds: int = 60
 

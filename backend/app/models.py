@@ -125,6 +125,43 @@ class ShopDailyMetric(Base):
     synced_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
 
 
+class AnalyticsRevision(Base):
+    """A changed analytics snapshot, retained to measure how quickly a day's GMV stabilizes."""
+
+    __tablename__ = "analytics_revisions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    shop_pk: Mapped[int] = mapped_column(ForeignKey("shops.id", ondelete="CASCADE"))
+    date: Mapped[date] = mapped_column(Date, index=True)
+    gmv: Mapped[Decimal | None] = mapped_column(Money)
+    orders: Mapped[int | None] = mapped_column(Integer)
+    units: Mapped[int | None] = mapped_column(Integer)
+    buyers: Mapped[int | None] = mapped_column(Integer)
+    currency: Mapped[str | None] = mapped_column(String(8))
+    raw: Mapped[dict | None] = mapped_column(JSONType)
+    observed_at: Mapped[datetime] = mapped_column(TS, default=utcnow, index=True)
+
+
+class OrderRevision(Base):
+    """A changed order snapshot, retained for cancellation and refresh-analysis reports."""
+
+    __tablename__ = "order_revisions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    shop_pk: Mapped[int] = mapped_column(ForeignKey("shops.id", ondelete="CASCADE"))
+    order_id: Mapped[str] = mapped_column(String(64), index=True)
+    previous_status: Mapped[str | None] = mapped_column(String(32))
+    new_status: Mapped[str | None] = mapped_column(String(32))
+    previous_total_amount: Mapped[Decimal | None] = mapped_column(Money)
+    new_total_amount: Mapped[Decimal | None] = mapped_column(Money)
+    previous_units: Mapped[int | None] = mapped_column(Integer)
+    new_units: Mapped[int | None] = mapped_column(Integer)
+    previous_paid_time: Mapped[datetime | None] = mapped_column(TS)
+    new_paid_time: Mapped[datetime | None] = mapped_column(TS)
+    changed_fields: Mapped[list | None] = mapped_column(JSONType)
+    observed_at: Mapped[datetime] = mapped_column(TS, default=utcnow, index=True)
+
+
 class WebhookEvent(Base):
     __tablename__ = "webhook_events"
 

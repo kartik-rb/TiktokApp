@@ -108,11 +108,14 @@ export interface DayPoint {
   units: number
   source: 'analytics_api' | 'computed'
   computed_gmv: number
+  computed_orders: number
+  computed_units: number
   official_gmv: number | null
 }
 
 export interface Daily {
   currency: string
+  history_start_date: string | null
   days: DayPoint[]
 }
 
@@ -134,6 +137,28 @@ export interface RecentOrders {
   }[]
 }
 
+export interface OrdersForDate {
+  date: string
+  count: number
+  gmv_total: number
+  truncated: boolean
+  orders: {
+    order_id: string
+    status: string
+    create_time: string
+    gmv: number
+    currency: string
+    units: number
+  }[]
+}
+
+export interface OrdersForDateResponse extends OrdersForDate {
+  currency: string
+  timezone: string
+  statuses: string[]
+  status_filter: string | null
+}
+
 export interface SyncRun {
   id: number
   job: string
@@ -149,6 +174,27 @@ export interface SyncApis {
   orders: boolean
   analytics: boolean
   token_refresh: boolean
+}
+
+export interface RevisionSummary {
+  period: 'week' | 'month' | '3_months' | '6_months'
+  available: boolean
+  cutoff_at: string
+  analytics: {
+    revision_count: number
+    days_changed: number
+    average_revisions_per_changed_day: number
+    average_stabilization_hours: number | null
+    maximum_stabilization_hours: number | null
+  }
+  orders: {
+    revision_count: number
+    status_change_count: number
+    cancelled_order_count: number
+    cancelled_units: number
+    amount_change_count: number
+    units_change_count: number
+  }
 }
 
 export interface SyncSettings {

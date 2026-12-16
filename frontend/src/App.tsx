@@ -172,7 +172,7 @@ export default function App() {
       )}
 
       {page === 'accounts' ? (
-        <Accounts />
+        <Accounts shop={shop} />
       ) : shop ? (
         <Dashboard key={shop.id} shop={shop} />
       ) : (

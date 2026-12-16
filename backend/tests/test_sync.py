@@ -1,10 +1,11 @@
 import json
 import time
+from datetime import date
 
 import httpx
 from sqlalchemy import select
 
-from app.models import Order, OrderLineItem, ShopDailyMetric
+from app.models import AnalyticsRevision, Order, OrderLineItem, OrderRevision, ShopDailyMetric
 from app.services import sync, tokens
 from tests.conftest import API, AUTH, tt_ok
 
@@ -56,6 +57,13 @@ async def test_backfill_paginates_and_upserts(session, tt, shop):
     items = (await session.execute(select(OrderLineItem).where(OrderLineItem.order_id == "1"))).scalars().all()
     assert len(items) == 3
     assert len((await session.execute(select(Order))).scalars().all()) == 3
+    revision = (await session.execute(select(OrderRevision).where(OrderRevision.order_id == "1"))).scalar_one()
+    assert revision.previous_status == "AWAITING_SHIPMENT"
+    assert revision.new_status == "CANCELLED"
+    assert revision.previous_units == 1
+    assert revision.new_units == 3
+    assert "status" in revision.changed_fields
+    assert "units" in revision.changed_fields
 
 
 async def test_token_error_triggers_refresh_and_retry(session, tt, shop):
@@ -93,9 +101,48 @@ async def test_analytics_parse_and_store(session, tt, shop):
     assert await sync.sync_analytics_shop(session, shop) == 2
     rows = (await session.execute(select(ShopDailyMetric).order_by(ShopDailyMetric.date))).scalars().all()
     assert [(str(r.date), int(r.gmv), r.orders) for r in rows] == [("2026-11-30", 1500000, 12), ("2026-12-01", 150, 2)]
-    # idempotent
-    assert await sync.sync_analytics_shop(session, shop) == 2
+    # Historical closed days are frozen after the first snapshot.
+    assert await sync.sync_analytics_shop(session, shop) == 0
     assert len((await session.execute(select(ShopDailyMetric))).scalars().all()) == 2
+
+
+async def test_analytics_freezes_old_closed_days(session, tt, shop, monkeypatch):
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(sync, "utcnow", lambda: datetime(2026, 12, 2, 3, 0, tzinfo=timezone.utc))
+    monkeypatch.setattr(sync.settings, "analytics_freeze_after_days", 15)
+    tt.get(url__regex=rf"{API}/analytics/\d+/shop/performance.*").mock(
+        return_value=httpx.Response(
+            200,
+            json=tt_ok({"performance": {"intervals": [
+                {"start_date": "2026-11-10", "end_date": "2026-11-11", "gmv": {"amount": "100", "currency": "IDR"}},
+                {"start_date": "2026-12-01", "end_date": "2026-12-02", "gmv": {"amount": "200", "currency": "IDR"}},
+            ]}}),
+        )
+    )
+    assert await sync.sync_analytics_shop(session, shop) == 2
+
+    tt.get(url__regex=rf"{API}/analytics/\d+/shop/performance.*").mock(
+        return_value=httpx.Response(
+            200,
+            json=tt_ok({"performance": {"intervals": [
+                {"start_date": "2026-11-10", "end_date": "2026-11-11", "gmv": {"amount": "999", "currency": "IDR"}},
+                {"start_date": "2026-12-01", "end_date": "2026-12-02", "gmv": {"amount": "250", "currency": "IDR"}},
+            ]}}),
+        )
+    )
+    assert await sync.sync_analytics_shop(session, shop) == 1
+    rows = (await session.execute(select(ShopDailyMetric).order_by(ShopDailyMetric.date))).scalars().all()
+    assert [(str(r.date), int(r.gmv)) for r in rows] == [
+        ("2026-11-10", 100),
+        ("2026-12-01", 250),
+    ]
+    revisions = (
+        await session.execute(
+            select(AnalyticsRevision).where(AnalyticsRevision.date == date(2026, 12, 1)).order_by(AnalyticsRevision.observed_at)
+        )
+    ).scalars().all()
+    assert [int(r.gmv) for r in revisions] == [200, 250]
 
 
 async def test_empty_order_sync_runs_are_not_logged(session):
@@ -120,3 +167,5 @@ async def test_unchanged_orders_are_skipped(session, shop):
     await session.commit()
     assert await sync.upsert_orders(session, shop, [make_order("a"), make_order("b")]) == 0
     assert await sync.upsert_orders(session, shop, [make_order("a", status="CANCELLED"), make_order("b")]) == 1
+    await session.commit()
+    assert await sync.upsert_orders(session, shop, [make_order("a", total="125000"), make_order("b")]) == 1

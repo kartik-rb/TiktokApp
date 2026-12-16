@@ -14,7 +14,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import db
 from app.config import settings
 from app.db import as_utc, upsert_insert, utcnow
-from app.models import Order, OrderLineItem, SellerAccount, Shop, ShopDailyMetric, SyncRun, WebhookEvent
+from app.models import (
+    AnalyticsRevision,
+    Order,
+    OrderLineItem,
+    OrderRevision,
+    SellerAccount,
+    Shop,
+    ShopDailyMetric,
+    SyncRun,
+    WebhookEvent,
+)
 from app.services import app_settings, context, tokens
 from app.tiktok import endpoints
 from app.tiktok.client import TikTokAPIError
@@ -84,7 +94,7 @@ def parse_order(o: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]
 
 async def upsert_orders(session: AsyncSession, shop: Shop, orders: list[dict[str, Any]]) -> int:
     """Insert new orders and update changed ones. Returns how many were new or changed; orders whose
-    update_time and status are unchanged are skipped (the sync overlap window re-fetches them often)."""
+    API data is unchanged are skipped (the sync overlap window re-fetches them often)."""
     if not orders:
         return 0
     by_id: dict[str, tuple[dict, list[dict]]] = {}
@@ -94,16 +104,39 @@ async def upsert_orders(session: AsyncSession, shop: Shop, orders: list[dict[str
         by_id[row["order_id"]] = (row, items)
 
     existing = {
-        oid: (as_utc(ut), st)
-        for oid, ut, st in (
+        oid: {
+            "update_time": as_utc(ut),
+            "status": st,
+            "raw": raw,
+            "total_amount": total,
+            "units": units,
+            "paid_time": as_utc(paid),
+        }
+        for oid, ut, st, raw, total, units, paid in (
             await session.execute(
-                select(Order.order_id, Order.update_time, Order.status).where(Order.order_id.in_(list(by_id)))
+                select(
+                    Order.order_id,
+                    Order.update_time,
+                    Order.status,
+                    Order.raw,
+                    Order.total_amount,
+                    Order.units,
+                    Order.paid_time,
+                ).where(Order.order_id.in_(list(by_id)))
             )
         ).all()
     }
     by_id = {
         oid: v for oid, v in by_id.items()
-        if existing.get(oid) != (v[0]["update_time"], v[0]["status"]) or v[0]["update_time"] is None
+        if existing.get(oid) != {
+            "update_time": v[0]["update_time"],
+            "status": v[0]["status"],
+            "raw": v[0]["raw"],
+            "total_amount": v[0]["total_amount"],
+            "units": v[0]["units"],
+            "paid_time": v[0]["paid_time"],
+        }
+        or v[0]["update_time"] is None
     }
     if not by_id:
         return 0
@@ -117,6 +150,44 @@ async def upsert_orders(session: AsyncSession, shop: Shop, orders: list[dict[str
     )
     await session.execute(stmt)
     ids = list(by_id)
+    revisions = []
+    for oid in ids:
+        previous = existing.get(oid)
+        incoming = by_id[oid][0]
+        if previous is None:
+            continue
+        fields = []
+        comparisons = (
+            ("status", "status"),
+            ("total_amount", "total_amount"),
+            ("units", "units"),
+            ("paid_time", "paid_time"),
+            ("update_time", "update_time"),
+            ("raw", "raw"),
+        )
+        for field, key in comparisons:
+            if previous[field] != incoming[key]:
+                fields.append(field)
+        if fields:
+            revisions.append(
+                OrderRevision(
+                    shop_pk=shop.id,
+                    order_id=oid,
+                    previous_status=previous["status"],
+                    new_status=incoming["status"],
+                    previous_total_amount=previous["total_amount"],
+                    new_total_amount=incoming["total_amount"],
+                    previous_units=previous["units"],
+                    new_units=incoming["units"],
+                    previous_paid_time=previous["paid_time"],
+                    new_paid_time=incoming["paid_time"],
+                    changed_fields=fields,
+                    observed_at=utcnow(),
+                )
+            )
+    if revisions:
+        session.add_all(revisions)
+
     await session.execute(delete(OrderLineItem).where(OrderLineItem.order_id.in_(ids)))
     if items:
         await session.execute(insert(OrderLineItem), items)
@@ -291,7 +362,63 @@ async def sync_analytics_shop(session: AsyncSession, shop: Shop, days: int = 30)
         ),
     )
     points = parse_performance(data)
+    freeze_cutoff = (
+        today - timedelta(days=settings.analytics_freeze_after_days)
+        if settings.analytics_freeze_after_days > 0
+        else None
+    )
+    existing_dates = set()
+    if freeze_cutoff is not None:
+        existing_dates = set(
+            (
+                await session.execute(
+                    select(ShopDailyMetric.date).where(
+                        ShopDailyMetric.shop_pk == shop.id,
+                        ShopDailyMetric.source == "analytics_api",
+                        ShopDailyMetric.date <= freeze_cutoff,
+                    )
+                )
+            ).scalars()
+        )
+
+    stored = 0
     for p in points:
+        if freeze_cutoff is not None and p["date"] <= freeze_cutoff and p["date"] in existing_dates:
+            continue
+        previous_revision = (
+            await session.execute(
+                select(AnalyticsRevision)
+                .where(
+                    AnalyticsRevision.shop_pk == shop.id,
+                    AnalyticsRevision.date == p["date"],
+                )
+                .order_by(AnalyticsRevision.observed_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        revision_changed = previous_revision is None or any(
+            (
+                previous_revision.gmv != p["gmv"],
+                previous_revision.orders != p["orders"],
+                previous_revision.units != p["units"],
+                previous_revision.buyers != p["buyers"],
+                previous_revision.currency != (p["currency"] or shop.currency),
+            )
+        )
+        if revision_changed:
+            session.add(
+                AnalyticsRevision(
+                    shop_pk=shop.id,
+                    date=p["date"],
+                    gmv=p["gmv"],
+                    orders=p["orders"],
+                    units=p["units"],
+                    buyers=p["buyers"],
+                    currency=p["currency"] or shop.currency,
+                    raw=p["raw"],
+                    observed_at=utcnow(),
+                )
+            )
         stmt = upsert_insert(session, ShopDailyMetric.__table__).values(
             shop_pk=shop.id,
             source="analytics_api",
@@ -300,12 +427,16 @@ async def sync_analytics_shop(session: AsyncSession, shop: Shop, days: int = 30)
         )
         stmt = stmt.on_conflict_do_update(
             index_elements=["shop_pk", "date", "source"],
-            set_={c: stmt.excluded[c] for c in ("gmv", "orders", "units", "buyers", "currency", "raw", "synced_at")},
+            set_={
+                c: stmt.excluded[c]
+                for c in ("gmv", "orders", "units", "buyers", "currency", "raw", "synced_at")
+            },
         )
         await session.execute(stmt)
+        stored += 1
     shop.last_analytics_sync_at = utcnow()
     await session.commit()
-    return len(points)
+    return stored
 
 
 # ---------------------------------------------------------------- webhooks

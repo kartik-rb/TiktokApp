@@ -1,7 +1,7 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from app.models import Order, OrderLineItem, ShopDailyMetric
+from app.models import AnalyticsRevision, Order, OrderLineItem, OrderRevision, ShopDailyMetric
 from app.services import metrics
 
 UTC = timezone.utc
@@ -78,7 +78,37 @@ async def test_daily_prefers_official_for_closed_days(session, shop):
     assert by["2026-11-30"]["gmv"] == 500.0 and by["2026-11-30"]["source"] == "computed"
     assert by["2026-12-01"]["gmv"] == 105.0 and by["2026-12-01"]["source"] == "analytics_api"
     assert by["2026-12-01"]["computed_gmv"] == 100.0
+    assert by["2026-12-01"]["computed_orders"] == 2
     assert by["2026-12-02"]["gmv"] == 170.0 and by["2026-12-02"]["source"] == "computed"
+    assert d["history_start_date"] == "2026-11-30"
+
+
+async def test_daily_can_return_yesterday_order_gmv(session, shop):
+    await seed(session, shop)
+    d = await metrics.daily(session, shop, days=1, end_date=date(2026, 12, 1), now=NOW)
+    assert len(d["days"]) == 1
+    assert d["days"][0]["date"] == "2026-12-01"
+    assert d["days"][0]["computed_gmv"] == 100.0
+    assert d["days"][0]["computed_orders"] == 2
+
+
+async def test_orders_by_date_filters_and_summarizes_gmv(session, shop):
+    await seed(session, shop)
+    all_orders = await metrics.orders_by_date(session, shop, order_date=date(2026, 12, 2), now=NOW)
+    assert all_orders["date"] == "2026-12-02"
+    assert all_orders["count"] == 4
+    assert all_orders["gmv_total"] == 170.0
+    assert len(all_orders["orders"]) == 4
+    assert "CANCELLED" in all_orders["statuses"]
+
+    cancelled = await metrics.orders_by_date(
+        session, shop, order_date=date(2026, 12, 2), status="CANCELLED", now=NOW
+    )
+    assert cancelled["count"] == 1
+    assert cancelled["orders"][0]["status"] == "CANCELLED"
+    assert cancelled["orders"][0]["gmv"] == 20
+    assert cancelled["gmv_total"] == 20.0
+    assert cancelled["status_filter"] == "CANCELLED"
 
 
 async def test_top_products_and_recent(session, shop):
@@ -87,3 +117,40 @@ async def test_top_products_and_recent(session, shop):
     assert [(p["product_id"], p["gmv"], p["units"]) for p in tp["products"]] == [("p1", 100.0, 2), ("p2", 50.0, 1)]
     ro = await metrics.recent_orders(session, shop, limit=2)
     assert [o["order_id"] for o in ro["orders"]] == ["t4", "t3"]
+
+
+async def test_revision_summary_filters_period(session, shop, monkeypatch):
+    monkeypatch.setattr(metrics, "utcnow", lambda: NOW)
+    session.add_all([
+        AnalyticsRevision(
+            shop_pk=shop.id,
+            date=date(2026, 12, 1),
+            gmv=Decimal("100"),
+            observed_at=NOW - timedelta(hours=6),
+        ),
+        AnalyticsRevision(
+            shop_pk=shop.id,
+            date=date(2026, 12, 1),
+            gmv=Decimal("90"),
+            observed_at=NOW - timedelta(hours=2),
+        ),
+        OrderRevision(
+            shop_pk=shop.id,
+            order_id="cancelled-1",
+            previous_status="AWAITING_SHIPMENT",
+            new_status="CANCELLED",
+            previous_units=3,
+            new_units=3,
+            changed_fields=["status", "units"],
+            observed_at=NOW - timedelta(hours=1),
+        ),
+    ])
+    await session.commit()
+
+    summary = await metrics.revision_summary(session, shop, "week")
+    assert summary["available"] is True
+    assert summary["analytics"]["revision_count"] == 2
+    assert summary["analytics"]["days_changed"] == 1
+    assert summary["analytics"]["average_stabilization_hours"] == 4.0
+    assert summary["orders"]["cancelled_order_count"] == 1
+    assert summary["orders"]["cancelled_units"] == 3

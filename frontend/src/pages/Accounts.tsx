@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import type { Account, Shop, SyncApis, SyncRun, SyncSettings } from '../api'
-import { api, jsonBody } from '../api'
+import type { Account, RevisionSummary, Shop, SyncApis, SyncRun, SyncSettings } from '../api'
+import { api, jsonBody, withShop } from '../api'
 import { ago, dateTime, flag } from '../format'
 
 function ConnectCard() {
@@ -177,6 +177,66 @@ const API_OPTIONS: { key: keyof SyncApis; label: string; desc: string }[] = [
   },
 ]
 
+const REVISION_PERIODS: { value: RevisionSummary['period']; label: string }[] = [
+  { value: 'week', label: 'Last week' },
+  { value: 'month', label: 'Last month' },
+  { value: '3_months', label: 'Last 3 months' },
+  { value: '6_months', label: 'Last 6 months' },
+]
+
+function RevisionTrackingCard({ shop }: { shop: Shop | null }) {
+  const [period, setPeriod] = useState<RevisionSummary['period']>('month')
+  const summary = useQuery({
+    queryKey: ['revision-summary', shop?.id, period],
+    queryFn: () => api<RevisionSummary>(withShop('/api/revisions/summary', shop?.id ?? null, `period=${period}`)),
+    enabled: shop != null,
+  })
+  const data = summary.data
+
+  return (
+    <div className="card p-4">
+      <div className="flex items-center justify-between flex-wrap gap-3 mb-3">
+        <div>
+          <h2 className="font-semibold">GMV revision tracking</h2>
+          <p className="muted text-xs">Data available from stored analytics and order revisions</p>
+        </div>
+        <select className="btn" value={period} onChange={(e) => setPeriod(e.target.value as RevisionSummary['period'])}>
+          {REVISION_PERIODS.map((option) => (
+            <option key={option.value} value={option.value}>{option.label}</option>
+          ))}
+        </select>
+      </div>
+      {!shop && <p className="muted text-sm">Select a shop to view revision tracking.</p>}
+      {shop && summary.isLoading && <p className="muted text-sm">Loading tracking data…</p>}
+      {data && !data.available && <p className="muted text-sm">No revision data is available for this period.</p>}
+      {data?.available && (
+        <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-lg border p-3" style={{ borderColor: 'var(--border)' }}>
+            <div className="muted text-xs">Analytics revisions</div>
+            <div className="text-lg font-semibold">{data.analytics.revision_count}</div>
+            <div className="text-xs muted">{data.analytics.days_changed} changed days</div>
+          </div>
+          <div className="rounded-lg border p-3" style={{ borderColor: 'var(--border)' }}>
+            <div className="muted text-xs">Average revisions/day</div>
+            <div className="text-lg font-semibold">{data.analytics.average_revisions_per_changed_day}</div>
+            <div className="text-xs muted">{data.analytics.maximum_stabilization_hours == null ? 'No stability window yet' : `Max ${data.analytics.maximum_stabilization_hours}h`}</div>
+          </div>
+          <div className="rounded-lg border p-3" style={{ borderColor: 'var(--border)' }}>
+            <div className="muted text-xs">Average stabilization</div>
+            <div className="text-lg font-semibold">{data.analytics.average_stabilization_hours == null ? '—' : `${data.analytics.average_stabilization_hours}h`}</div>
+            <div className="text-xs muted">First to latest revision</div>
+          </div>
+          <div className="rounded-lg border p-3" style={{ borderColor: 'var(--border)' }}>
+            <div className="muted text-xs">Cancelled orders</div>
+            <div className="text-lg font-semibold">{data.orders.cancelled_order_count}</div>
+            <div className="text-xs muted">{data.orders.cancelled_units} units · {data.orders.amount_change_count} amount changes</div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function SyncApisCard() {
   const qc = useQueryClient()
   const [error, setError] = useState<string | null>(null)
@@ -230,7 +290,7 @@ function SyncApisCard() {
   )
 }
 
-export function Accounts() {
+export function Accounts({ shop }: { shop: Shop | null }) {
   const accounts = useQuery({ queryKey: ['accounts'], queryFn: () => api<Account[]>('/api/accounts'), refetchInterval: 60_000 })
   const runs = useQuery({ queryKey: ['runs'], queryFn: () => api<SyncRun[]>('/api/sync/status?limit=25'), refetchInterval: 15_000 })
 
@@ -238,6 +298,7 @@ export function Accounts() {
     <div className="space-y-4">
       <ConnectCard />
       <SyncApisCard />
+      <RevisionTrackingCard shop={shop} />
 
       {accounts.data?.map((a) => <AccountCard key={a.id} a={a} />)}
       {accounts.data?.length === 0 && <div className="card p-4 muted">No accounts connected yet.</div>}
