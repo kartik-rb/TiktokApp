@@ -1,0 +1,21 @@
+# Caddy reverse proxy for the server at REDIRECT_URI (https://56.68.12.81/callback).
+# Run:  PUBLIC_HOST=56.68.12.81 caddy run --config deploy/Caddyfile
+#
+# - /callback, /login  -> OAuth callback server  (python -m scripts.connect_shop serve   -> 127.0.0.1:8080)
+# - /api/*             -> dashboard API + webhooks (uvicorn app.main:app --port 8000)
+#
+# TLS: a bare IP has no domain, so `tls internal` uses Caddy's self-signed CA. The seller's browser
+# shows a certificate warning once on the redirect - click through and the code is still delivered.
+# TikTok WEBHOOKS need a publicly trusted certificate: point a domain at the server, replace the
+# site address below with that domain, and remove `tls internal` (Caddy then gets a Let's Encrypt cert).
+
+https://{$PUBLIC_HOST} {
+	tls internal
+
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8080
+	}
+}

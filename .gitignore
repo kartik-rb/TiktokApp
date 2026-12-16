@@ -1,0 +1,11 @@
+.env
+*.db
+*.db-journal
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+node_modules/
+dist/
+.vite/
+.DS_Store
