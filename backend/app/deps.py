@@ -6,16 +6,43 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db import get_session
-from app.models import Shop
+from app.models import Shop, User
+from app.services import auth as auth_service
 
 
-async def require_admin(authorization: str | None = Header(default=None)) -> None:
-    """Bearer ADMIN_TOKEN. Disabled when ADMIN_TOKEN is empty (local dev only)."""
-    if not settings.admin_token:
+def extract_bearer(authorization: str | None) -> str:
+    if not authorization:
+        return ""
+    if authorization.lower().startswith("bearer "):
+        return authorization[7:].strip()
+    return authorization.strip()
+
+
+async def get_current_user(
+    authorization: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_session),
+) -> User:
+    token = extract_bearer(authorization)
+    user = await auth_service.get_user_by_token(session, token)
+    if user is None:
+        raise HTTPException(status_code=401, detail="invalid or missing session token")
+    return user
+
+
+async def require_admin(
+    authorization: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    """Allow a valid user session token, matching ADMIN_TOKEN, or open access only when neither is configured."""
+    token = extract_bearer(authorization)
+    if token:
+        if settings.admin_token and hmac.compare_digest(token, settings.admin_token):
+            return
+        if await auth_service.get_user_by_token(session, token) is not None:
+            return
+    if not settings.admin_token and not await auth_service.has_any_user(session):
         return
-    token = (authorization or "").removeprefix("Bearer ").strip()
-    if not hmac.compare_digest(token, settings.admin_token):
-        raise HTTPException(status_code=401, detail="invalid or missing admin token")
+    raise HTTPException(status_code=401, detail="authentication required")
 
 
 async def resolve_shop(

@@ -14,6 +14,12 @@ class SyncSettings(BaseModel):
     order_sync_interval_seconds: int
 
 
+class ApiToggles(BaseModel):
+    orders: bool | None = None
+    analytics: bool | None = None
+    token_refresh: bool | None = None
+
+
 async def _current(session: AsyncSession) -> dict:
     nxt = scheduler.next_order_sync()
     return {
@@ -22,6 +28,7 @@ async def _current(session: AsyncSession) -> dict:
         "max_seconds": scheduler.MAX_ORDER_SYNC_SECONDS,
         "next_run_at": nxt.isoformat() if nxt else None,
         "scheduler_running": nxt is not None,
+        "apis": await app_settings.enabled_apis(session),
     }
 
 
@@ -39,4 +46,11 @@ async def update_sync_settings(body: SyncSettings, session: AsyncSession = Depen
         )
     await app_settings.set_value(session, app_settings.ORDER_SYNC_KEY, secs)
     scheduler.set_order_sync_interval(secs)
+    return await _current(session)
+
+
+@router.put("/apis")
+async def update_api_toggles(body: ApiToggles, session: AsyncSession = Depends(get_session)):
+    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    await app_settings.set_enabled_apis(session, updates)
     return await _current(session)

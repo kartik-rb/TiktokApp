@@ -1,39 +1,79 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import type { Account, Shop } from './api'
-import { UnauthorizedError, api, getToken, setToken } from './api'
+import type { Account, AuthStatus, AuthUser, Shop } from './api'
+import {
+  UnauthorizedError,
+  api,
+  clearAuthToken,
+  clearToken,
+  getAuthToken,
+  getToken,
+  jsonBody,
+} from './api'
+import { AuthWindow } from './components/AuthWindow'
 import { flag } from './format'
 import { Accounts } from './pages/Accounts'
 import { Dashboard } from './pages/Dashboard'
-
-function TokenGate({ onSaved }: { onSaved: () => void }) {
-  const [value, setValue] = useState(getToken())
-  return (
-    <div className="card p-6 max-w-md mx-auto mt-24">
-      <h1 className="text-lg font-semibold mb-2">Admin token required</h1>
-      <p className="muted text-sm mb-4">Enter the ADMIN_TOKEN from the backend's .env file.</p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          setToken(value.trim())
-          onSaved()
-        }}
-        className="flex gap-2"
-      >
-        <input type="password" value={value} onChange={(e) => setValue(e.target.value)} className="btn flex-1" autoFocus />
-        <button className="btn btn-active" type="submit">Save</button>
-      </form>
-    </div>
-  )
-}
 
 export default function App() {
   const qc = useQueryClient()
   const [page, setPage] = useState<'dashboard' | 'accounts'>('dashboard')
   const [shopId, setShopId] = useState<number | null>(null)
-  const shops = useQuery({ queryKey: ['shops'], queryFn: () => api<Shop[]>('/api/shops'), refetchInterval: 60_000 })
+  const [user, setUser] = useState<AuthUser | null>(null)
+  const [authChecked, setAuthChecked] = useState(false)
+  const [usingAdminToken, setUsingAdminToken] = useState(Boolean(!getAuthToken() && getToken()))
 
-  const accounts = useQuery({ queryKey: ['accounts'], queryFn: () => api<Account[]>('/api/accounts'), refetchInterval: 60_000 })
+  const authStatus = useQuery({
+    queryKey: ['auth-status'],
+    queryFn: () => api<AuthStatus>('/api/auth/status'),
+    retry: false,
+  })
+
+  useEffect(() => {
+    let cancelled = false
+    const authToken = getAuthToken()
+    const adminToken = getToken()
+    if (!authToken) {
+      setUsingAdminToken(Boolean(adminToken))
+      setUser(null)
+      setAuthChecked(true)
+      return
+    }
+    api<{ user: AuthUser }>('/api/auth/me')
+      .then((res) => {
+        if (!cancelled) {
+          setUser(res.user)
+          setUsingAdminToken(false)
+          setAuthChecked(true)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          clearAuthToken()
+          setUser(null)
+          setAuthChecked(true)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const isAuthenticated = Boolean(user) || usingAdminToken
+
+  const shops = useQuery({
+    queryKey: ['shops'],
+    queryFn: () => api<Shop[]>('/api/shops'),
+    refetchInterval: 60_000,
+    enabled: authChecked && isAuthenticated,
+  })
+
+  const accounts = useQuery({
+    queryKey: ['accounts'],
+    queryFn: () => api<Account[]>('/api/accounts'),
+    refetchInterval: 60_000,
+    enabled: authChecked && isAuthenticated,
+  })
 
   const active = shops.data?.filter((s) => s.is_active) ?? []
   const shop = active.find((s) => s.id === shopId) ?? active[0]
@@ -55,8 +95,47 @@ export default function App() {
     if (shop && shopId == null) setShopId(shop.id)
   }, [shop, shopId])
 
-  if (shops.error instanceof UnauthorizedError) {
-    return <TokenGate onSaved={() => qc.invalidateQueries()} />
+  const handleLogout = async () => {
+    try {
+      if (getAuthToken()) {
+        await api('/api/auth/logout', jsonBody('POST'))
+      }
+    } catch {
+      // ignore logout network errors and clear local session anyway
+    }
+    clearAuthToken()
+    clearToken()
+    setUser(null)
+    setUsingAdminToken(false)
+    setShopId(null)
+    qc.clear()
+  }
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4 muted text-sm">
+        Checking session…
+      </div>
+    )
+  }
+
+  if (!isAuthenticated || shops.error instanceof UnauthorizedError) {
+    return (
+      <AuthWindow
+        registrationOpen={authStatus.data?.registration_open ?? false}
+        adminTokenConfigured={authStatus.data?.admin_token_configured ?? false}
+        onAuthenticated={(authedUser) => {
+          if (authedUser) {
+            setUser(authedUser)
+            setUsingAdminToken(false)
+          } else {
+            setUser(null)
+            setUsingAdminToken(true)
+          }
+          qc.invalidateQueries()
+        }}
+      />
+    )
   }
 
   return (
@@ -76,9 +155,13 @@ export default function App() {
             </select>
           )}
         </div>
-        <nav className="flex gap-2">
+        <nav className="flex items-center gap-2 flex-wrap">
           <button className={`btn ${page === 'dashboard' ? 'btn-active' : ''}`} onClick={() => setPage('dashboard')}>Dashboard</button>
           <button className={`btn ${page === 'accounts' ? 'btn-active' : ''}`} onClick={() => setPage('accounts')}>Accounts & sync</button>
+          <span className="text-xs muted px-1">
+            {user ? (user.name ?? user.email) : 'Admin token'}
+          </span>
+          <button className="btn" onClick={handleLogout}>Sign out</button>
         </nav>
       </header>
 

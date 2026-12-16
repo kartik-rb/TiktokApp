@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import type { Account, Shop, SyncRun } from '../api'
+import type { Account, Shop, SyncApis, SyncRun, SyncSettings } from '../api'
 import { api, jsonBody } from '../api'
 import { ago, dateTime, flag } from '../format'
 
@@ -159,6 +159,77 @@ function AccountCard({ a }: { a: Account }) {
   )
 }
 
+const API_OPTIONS: { key: keyof SyncApis; label: string; desc: string }[] = [
+  {
+    key: 'orders',
+    label: 'Orders API',
+    desc: 'Fetches orders & line items for live GMV, hourly pacing, top products, and recent orders.',
+  },
+  {
+    key: 'analytics',
+    label: 'Analytics API',
+    desc: 'Fetches official daily shop performance. Uncheck if your app lacks the Analytics scope (error 105005).',
+  },
+  {
+    key: 'token_refresh',
+    label: 'Token refresh',
+    desc: 'Automatically refreshes expiring seller access tokens in the background.',
+  },
+]
+
+function SyncApisCard() {
+  const qc = useQueryClient()
+  const [error, setError] = useState<string | null>(null)
+  const settings = useQuery({ queryKey: ['sync-settings'], queryFn: () => api<SyncSettings>('/api/settings/sync') })
+  const update = useMutation({
+    mutationFn: (patch: Partial<SyncApis>) =>
+      api<SyncSettings>('/api/settings/apis', jsonBody('PUT', patch)),
+    onSuccess: (next) => {
+      setError(null)
+      qc.setQueryData(['sync-settings'], next)
+    },
+    onError: (e: Error) => setError(e.message),
+  })
+
+  const apis = settings.data?.apis
+
+  return (
+    <div className="card p-4 text-sm space-y-3">
+      <div>
+        <h2 className="font-semibold mb-1">APIs to fetch</h2>
+        <p className="muted">
+          Choose which TikTok Shop APIs scheduled syncs and manual refreshes should call. Changes are saved immediately in SQLite.
+        </p>
+      </div>
+      <div className="space-y-2">
+        {API_OPTIONS.map((opt) => {
+          const checked = apis ? apis[opt.key] : true
+          return (
+            <label
+              key={opt.key}
+              className="flex items-start gap-3 p-2.5 rounded-lg border cursor-pointer"
+              style={{ borderColor: 'var(--border)', opacity: checked ? 1 : 0.7 }}
+            >
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={checked}
+                disabled={!apis || update.isPending}
+                onChange={() => update.mutate({ [opt.key]: !checked })}
+              />
+              <div>
+                <div className="font-medium">{opt.label}</div>
+                <div className="muted text-xs">{opt.desc}</div>
+              </div>
+            </label>
+          )
+        })}
+      </div>
+      {error && <p style={{ color: 'var(--critical)' }}>{error}</p>}
+    </div>
+  )
+}
+
 export function Accounts() {
   const accounts = useQuery({ queryKey: ['accounts'], queryFn: () => api<Account[]>('/api/accounts'), refetchInterval: 60_000 })
   const runs = useQuery({ queryKey: ['runs'], queryFn: () => api<SyncRun[]>('/api/sync/status?limit=25'), refetchInterval: 15_000 })
@@ -166,6 +237,7 @@ export function Accounts() {
   return (
     <div className="space-y-4">
       <ConnectCard />
+      <SyncApisCard />
 
       {accounts.data?.map((a) => <AccountCard key={a.id} a={a} />)}
       {accounts.data?.length === 0 && <div className="card p-4 muted">No accounts connected yet.</div>}

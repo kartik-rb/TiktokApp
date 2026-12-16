@@ -10,7 +10,7 @@ from app.db import as_utc, get_session
 from app.deps import require_admin, resolve_shop
 from app.models import SellerAccount, Shop, SyncRun
 from app.services import accounts as accounts_service
-from app.services import auth_flow, sync
+from app.services import app_settings, auth_flow, sync
 
 log = logging.getLogger("shops")
 
@@ -25,8 +25,13 @@ async def _backfill_new(shop_pks: list[int]) -> None:
     """Backfill orders + analytics for shops that have never been synced."""
     from app import db
 
+    jobs = []
+    if await app_settings.is_api_enabled("orders"):
+        jobs.append(("backfill", sync.backfill_shop))
+    if await app_settings.is_api_enabled("analytics"):
+        jobs.append(("analytics_sync", sync.sync_analytics_shop))
     for shop_pk in shop_pks:
-        for job, fn in (("backfill", sync.backfill_shop), ("analytics_sync", sync.sync_analytics_shop)):
+        for job, fn in jobs:
             try:
                 async with sync.track_run(job, shop_pk) as state, db.SessionLocal() as s:
                     state["items"] = await fn(s, await s.get(Shop, shop_pk))
@@ -181,7 +186,12 @@ async def run_sync(background: BackgroundTasks, shop: Shop = Depends(resolve_sho
     async def _run(shop_pk: int):
         from app import db
 
-        for job, fn in (("order_sync", sync.incremental_sync_shop), ("analytics_sync", sync.sync_analytics_shop)):
+        jobs = []
+        if await app_settings.is_api_enabled("orders"):
+            jobs.append(("order_sync", sync.incremental_sync_shop))
+        if await app_settings.is_api_enabled("analytics"):
+            jobs.append(("analytics_sync", sync.sync_analytics_shop))
+        for job, fn in jobs:
             try:
                 async with sync.track_run(job, shop_pk) as state, db.SessionLocal() as s:
                     state["items"] = await fn(s, await s.get(Shop, shop_pk))

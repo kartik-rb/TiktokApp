@@ -15,7 +15,7 @@ from app import db
 from app.config import settings
 from app.db import as_utc, upsert_insert, utcnow
 from app.models import Order, OrderLineItem, SellerAccount, Shop, ShopDailyMetric, SyncRun, WebhookEvent
-from app.services import context, tokens
+from app.services import app_settings, context, tokens
 from app.tiktok import endpoints
 from app.tiktok.client import TikTokAPIError
 from app.tiktok.webhook import ORDER_STATUS_CHANGE
@@ -365,6 +365,8 @@ _background: set[asyncio.Task] = set()
 
 
 async def run_order_sync_all() -> None:
+    if not await app_settings.is_api_enabled("orders"):
+        return
     for shop_pk in await _active_shop_ids():
         if shop_pk in _backfilling:
             continue
@@ -386,6 +388,8 @@ async def run_order_sync_all() -> None:
 
 
 async def run_analytics_sync_all() -> None:
+    if not await app_settings.is_api_enabled("analytics"):
+        return
     for shop_pk in await _active_shop_ids():
         try:
             async with track_run("analytics_sync", shop_pk) as state, db.SessionLocal() as session:
@@ -399,6 +403,8 @@ async def run_analytics_sync_all() -> None:
 
 
 async def run_token_refresh_all() -> None:
+    if not await app_settings.is_api_enabled("token_refresh"):
+        return
     async with db.SessionLocal() as session:
         accounts = (await session.execute(select(SellerAccount).where(SellerAccount.status == "active"))).scalars()
         for account in list(accounts):

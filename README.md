@@ -42,7 +42,7 @@ Fill in at least these values:
 | `TIKTOK_AUTH_URL` | The full seller authorization link (or set `TIKTOK_SERVICE_ID` instead) |
 | `TIKTOK_REDIRECT_URI` | The redirect URL registered in Partner Center, e.g. `http://<server-ip>:8080/callback` |
 | `FERNET_KEY` | The key generated above |
-| `ADMIN_TOKEN` | Any secret string. The dashboard asks for it at login. Leave it empty only for local dev. |
+| `ADMIN_TOKEN` | Optional static bearer secret. The dashboard now has a SQLite-backed email/password auth window by default; `ADMIN_TOKEN` can still be used as an alternative login method. |
 
 You can skip the `TIKTOK_*` values if you only want to try the dashboard with demo data (see step 3).
 
@@ -115,9 +115,23 @@ npm install
 npm run dev
 ```
 
-Open <http://localhost:5173>. The Vite dev server proxies `/api` to `http://localhost:8000`, so the backend must be running. When asked, enter the `ADMIN_TOKEN` from your `.env`.
+Open <http://localhost:5173>. The Vite dev server proxies `/api` to `http://localhost:8000`, so the backend must be running. On first launch, use the **Create account** tab in the auth window to register a dashboard user (stored in SQLite with salted `scrypt` password hashes and SHA-256 hashed session tokens in the `users` and `user_sessions` tables). If `ADMIN_TOKEN` is set in `.env`, the auth window also lets you sign in with that token instead.
 
 Set `VITE_REFRESH_MS` (default `10000`) to change how often the dashboard polls for new data.
+
+## Authentication (SQLite-backed)
+
+The dashboard includes a built-in auth window (**Sign in** / **Create account**) backed by the `users` and `user_sessions` tables (Alembic migration `0003`):
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/auth/status` | Returns `{ has_users, registration_open, admin_token_configured }` |
+| `POST /api/auth/register` | Creates the **first (owner)** account (`email`, `password`, optional `name`). Automatically locked with `403 Forbidden` once a user exists |
+| `POST /api/auth/login` | Verifies credentials and returns a 7-day session token |
+| `GET /api/auth/me` | Returns the currently authenticated user |
+| `POST /api/auth/logout` | Revokes the active session token |
+
+Registration is only open on a fresh database to create the initial owner account. Once an account exists in SQLite, **Create account** is hidden in the UI and `POST /api/auth/register` returns `403 Forbidden`. All protected `/api/*` endpoints require a valid `Authorization: Bearer <token>` header.
 
 ## Adding more seller accounts
 
@@ -171,7 +185,7 @@ TikTok webhooks need a publicly trusted certificate, so they need a real domain,
 
 ## Troubleshooting
 
-- **Dashboard shows 401 / asks for a token again.** The token you entered doesn't match `ADMIN_TOKEN`. Restart the backend after changing `.env`.
+- **Dashboard shows 401 / asks to sign in again.** Your session token expired or was signed out, or doesn't match `ADMIN_TOKEN`. Sign in again via the auth window. Restart the backend after changing `.env`.
 - **Dashboard is empty.** No shop is connected yet. Run `seed_demo` or `connect_shop status`.
 - **`FERNET_KEY` errors when connecting a shop.** The key is missing or invalid. Generate a new one with the command in step 1.
 - **CORS errors when the frontend runs on another origin.** Add that origin to `CORS_ORIGINS`. Separate multiple origins with commas.

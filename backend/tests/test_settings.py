@@ -18,3 +18,21 @@ async def test_change_sync_interval_at_runtime(session):
             assert (await c.get("/api/settings/sync")).json()["order_sync_interval_seconds"] == 30  # persisted
     finally:
         sched.shutdown(wait=False)
+
+
+async def test_toggle_enabled_apis(session):
+    async with client() as c:
+        r = await c.get("/api/settings/sync")
+        assert r.status_code == 200
+        assert r.json()["apis"] == {"orders": True, "analytics": True, "token_refresh": True}
+
+        r = await c.put("/api/settings/apis", json={"analytics": False})
+        assert r.status_code == 200
+        assert r.json()["apis"] == {"orders": True, "analytics": False, "token_refresh": True}
+
+        # Persists on subsequent reads
+        assert (await c.get("/api/settings/sync")).json()["apis"]["analytics"] is False
+
+        r = await c.put("/api/settings/apis", json={"analytics": True, "token_refresh": False})
+        assert r.status_code == 200
+        assert r.json()["apis"] == {"orders": True, "analytics": True, "token_refresh": False}

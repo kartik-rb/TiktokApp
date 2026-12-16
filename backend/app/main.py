@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.routers import metrics, settings as settings_router, shops, webhooks
+from app.routers import auth, metrics, settings as settings_router, shops, webhooks
 from app.scheduler import build_scheduler
 from app.services import app_settings, context
 
@@ -34,6 +34,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(auth.router)
 app.include_router(shops.router)
 app.include_router(metrics.router)
 app.include_router(webhooks.router)

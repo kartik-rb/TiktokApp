@@ -1,12 +1,18 @@
 const TOKEN_KEY = 'tts_admin_token'
+const AUTH_TOKEN_KEY = 'tts_auth_token'
 
 export const getToken = () => localStorage.getItem(TOKEN_KEY) ?? ''
 export const setToken = (t: string) => localStorage.setItem(TOKEN_KEY, t)
+export const clearToken = () => localStorage.removeItem(TOKEN_KEY)
+
+export const getAuthToken = () => localStorage.getItem(AUTH_TOKEN_KEY) ?? ''
+export const setAuthToken = (t: string) => localStorage.setItem(AUTH_TOKEN_KEY, t)
+export const clearAuthToken = () => localStorage.removeItem(AUTH_TOKEN_KEY)
 
 export class UnauthorizedError extends Error {}
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = getToken()
+  const token = getAuthToken() || getToken()
   const res = await fetch(path, {
     ...init,
     headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(init?.headers ?? {}) },
@@ -139,10 +145,36 @@ export interface SyncRun {
   finished_at: string | null
 }
 
+export interface SyncApis {
+  orders: boolean
+  analytics: boolean
+  token_refresh: boolean
+}
+
 export interface SyncSettings {
   order_sync_interval_seconds: number
   min_seconds: number
   max_seconds: number
   next_run_at: string | null
   scheduler_running: boolean
+  apis: SyncApis
+}
+
+export interface AuthUser {
+  id: number
+  email: string
+  name: string | null
+  created_at: string | null
+}
+
+export interface AuthStatus {
+  has_users: boolean
+  registration_open: boolean
+  admin_token_configured: boolean
+}
+
+export interface AuthResponse {
+  token: string
+  expires_at: string
+  user: AuthUser
 }
