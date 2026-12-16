@@ -1,6 +1,13 @@
 .env
+.env.*
+!.env.example
 *.db
 *.db-journal
+*.sqlite
+*.sqlite3
+*.pem
+*.key
+*.token
 __pycache__/
 *.pyc
 .venv/

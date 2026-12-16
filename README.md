@@ -61,7 +61,7 @@ source .venv/bin/activate          # macOS / Linux
 
 pip install -r requirements-dev.txt    # or requirements.txt without the test tools
 alembic upgrade head                   # create / migrate the database
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 Check it works: <http://localhost:8000/api/health>. The interactive API docs are at <http://localhost:8000/docs>.
@@ -115,7 +115,7 @@ npm install
 npm run dev
 ```
 
-Open <http://localhost:5173>. The Vite dev server proxies `/api` to `http://localhost:8000`, so the backend must be running. On first launch, use the **Create account** tab in the auth window to register a dashboard user (stored in SQLite with salted `scrypt` password hashes and SHA-256 hashed session tokens in the `users` and `user_sessions` tables). If `ADMIN_TOKEN` is set in `.env`, the auth window also lets you sign in with that token instead.
+Open <http://localhost:5173>. Confirm Node.js 20 or newer with `node --version`. The Vite dev server proxies `/api` to `http://127.0.0.1:8000`, so the backend must be running. On first launch, use the **Create account** tab in the auth window to register a dashboard user (stored in SQLite with salted `scrypt` password hashes and SHA-256 hashed session tokens in the `users` and `user_sessions` tables). If `ADMIN_TOKEN` is set in `.env`, the auth window also lets you sign in with that token instead.
 
 Set `VITE_REFRESH_MS` (default `10000`) to change how often the dashboard polls for new data.
 
