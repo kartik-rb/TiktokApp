@@ -149,6 +149,13 @@ export interface OrdersForDate {
     gmv: number
     currency: string
     units: number
+    line_items: {
+      line_item_id: string
+      product_id: string | null
+      product_name: string | null
+      sku_name: string | null
+      quantity: number
+    }[]
   }[]
 }
 

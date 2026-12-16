@@ -99,6 +99,8 @@ async def test_orders_by_date_filters_and_summarizes_gmv(session, shop):
     assert all_orders["count"] == 4
     assert all_orders["gmv_total"] == 170.0
     assert len(all_orders["orders"]) == 4
+    serum_order = next(order for order in all_orders["orders"] if order["order_id"] == "t1")
+    assert [item["product_name"] for item in serum_order["line_items"]] == ["Serum", "Serum"]
     assert "CANCELLED" in all_orders["statuses"]
 
     cancelled = await metrics.orders_by_date(

@@ -336,6 +336,32 @@ async def orders_by_date(
             select(Order).where(*filters).order_by(Order.create_time.desc()).limit(1000)
         )
     ).scalars().all()
+    line_items_by_order: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    if orders:
+        line_items = (
+            await session.execute(
+                select(
+                    OrderLineItem.order_id,
+                    OrderLineItem.line_item_id,
+                    OrderLineItem.product_id,
+                    OrderLineItem.product_name,
+                    OrderLineItem.sku_name,
+                    OrderLineItem.quantity,
+                )
+                .where(OrderLineItem.order_id.in_([order.order_id for order in orders]))
+                .order_by(OrderLineItem.order_id, OrderLineItem.line_item_id)
+            )
+        ).all()
+        for order_id, item_id, product_id, product_name, sku_name, quantity in line_items:
+            line_items_by_order[order_id].append(
+                {
+                    "line_item_id": item_id,
+                    "product_id": product_id,
+                    "product_name": product_name,
+                    "sku_name": sku_name,
+                    "quantity": quantity or 0,
+                }
+            )
 
     return {
         "currency": shop.currency,
@@ -357,6 +383,7 @@ async def orders_by_date(
                 else 0,
                 "currency": order.currency or shop.currency,
                 "units": order.units,
+                "line_items": line_items_by_order.get(order.order_id, []),
             }
             for order in orders
         ],

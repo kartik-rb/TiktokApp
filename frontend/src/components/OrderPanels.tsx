@@ -82,6 +82,7 @@ export function OrderPanels({ shop }: { shop: Shop }) {
               <thead>
                 <tr>
                   <th>Order</th>
+                  <th>Product / SKU</th>
                   <th>Time</th>
                   <th>Status</th>
                   <th className="num">Units</th>
@@ -91,7 +92,22 @@ export function OrderPanels({ shop }: { shop: Shop }) {
               <tbody>
                 {orders.data.orders.map((order) => (
                   <tr key={order.order_id} title={order.order_id}>
-                    <td className="max-w-48 truncate">{order.order_id}</td>
+                    <td className="max-w-48 truncate font-mono text-xs">{order.order_id}</td>
+                    <td className="max-w-80">
+                      {order.line_items.length ? (
+                        <div className="space-y-1">
+                          {order.line_items.map((item) => (
+                            <div key={item.line_item_id} className="truncate" title={[item.product_name, item.sku_name].filter(Boolean).join(' · ')}>
+                              {item.product_name ?? item.product_id ?? 'Product'}
+                              {item.sku_name ? ` · ${item.sku_name}` : ''}
+                              {item.quantity > 1 ? ` × ${item.quantity}` : ''}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="muted">Product details unavailable</span>
+                      )}
+                    </td>
                     <td className="whitespace-nowrap">{dateTime(order.create_time, orders.data!.timezone)}</td>
                     <td className="text-xs">{order.status.replaceAll('_', ' ').toLowerCase()}</td>
                     <td className="num">{num(order.units)}</td>
@@ -99,7 +115,7 @@ export function OrderPanels({ shop }: { shop: Shop }) {
                   </tr>
                 ))}
                 {orders.data.orders.length === 0 && (
-                  <tr><td colSpan={5} className="muted">No matching orders for this date.</td></tr>
+                  <tr><td colSpan={6} className="muted">No matching orders for this date.</td></tr>
                 )}
               </tbody>
             </table>
