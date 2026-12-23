@@ -197,13 +197,13 @@ New-Item -ItemType Directory -Path 'C:\Apache24\htdocs\myapp' -Force | Out-Null
 Copy-Item -Path 'frontend\dist\*' -Destination 'C:\Apache24\htdocs\myapp' -Recurse -Force
 ```
 
-The [Apache configuration snippet](deploy/apache-windows.conf) serves the static frontend from `C:\Apache24\htdocs\myapp`, proxies `/api/*` to the dashboard API on `127.0.0.1:5000`, and proxies `/login` and `/callback` to the OAuth callback service on `127.0.0.1:8001`. The frontend calls same-origin `/api/*` URLs. This repository's dashboard API is FastAPI; its callback helper is also available as a separate service. If retaining the legacy Flask callback app, run it on port 8001 and keep the dashboard API on port 5000.
+The [Apache configuration snippet](deploy/apache-windows.conf) serves the static frontend from `C:\Apache24\htdocs\myapp`, proxies `/api/*` to the dashboard API on `127.0.0.1:8000`, and proxies `/login` and `/callback` to the OAuth callback service on `127.0.0.1:8001`. The frontend calls same-origin `/api/*` URLs. Port 5173 is Vite's development server; it is not used for production deployment. This repository's dashboard API is FastAPI; its callback helper is also available as a separate service. If retaining the legacy Flask callback app, run it on port 8001.
 
 To run this repository's API and callback services instead, launch each from `backend` in separate terminals so they share the repository environment and database:
 
 ```powershell
 Push-Location backend
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 5000
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 ```powershell
@@ -211,7 +211,7 @@ Push-Location backend
 .\.venv\Scripts\python.exe -m scripts.connect_shop serve --host 127.0.0.1 --port 8001
 ```
 
-Use Uvicorn for this repository's FastAPI services; Waitress is for WSGI Flask applications. Set `TIKTOK_REDIRECT_URI=https://<your-host>/callback`. Keep ports 5000 and 8001 private; Apache alone should accept public HTTPS traffic. For unattended operation, run each process under a Windows service manager or Task Scheduler with the `backend` working directory and the same environment/database. In the existing Apache SSL virtual host, include `C:\path\to\repo\deploy\apache-windows.conf`. Keep the existing certificate directives and `<VirtualHost *:443>`. Ensure `mod_ssl`, `mod_proxy`, `mod_proxy_http`, and `mod_dir` are loaded.
+Use Uvicorn for this repository's FastAPI services; Waitress is for WSGI Flask applications. Set `TIKTOK_REDIRECT_URI=https://<your-host>/callback`. Keep ports 8000 and 8001 private; Apache alone should accept public HTTPS traffic. For unattended operation, run each process under a Windows service manager or Task Scheduler with the `backend` working directory and the same environment/database. In the existing Apache SSL virtual host, include `C:\path\to\repo\deploy\apache-windows.conf`. Keep the existing certificate directives and `<VirtualHost *:443>`. Ensure `mod_ssl`, `mod_proxy`, `mod_proxy_http`, and `mod_dir` are loaded.
 
 Before editing Apache configuration, make a timestamped backup of every file you will change. For the common setup:
 
@@ -234,7 +234,7 @@ if ($LASTEXITCODE -eq 0) {
 }
 ```
 
-Verify on the server that `http://127.0.0.1:5000/api/health` returns `ok: true` and `http://127.0.0.1:8001/` responds, then check `https://<your-host>/` and `https://<your-host>/api/health` externally. The callback service uses the same database as the dashboard API.
+Verify on the server that `http://127.0.0.1:8000/api/health` returns `ok: true` and `http://127.0.0.1:8001/` responds, then check `https://<your-host>/` and `https://<your-host>/api/health` externally. The callback service uses the same database as the dashboard API.
 
 ## Troubleshooting
 
