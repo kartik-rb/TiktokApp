@@ -184,17 +184,15 @@ TikTok webhooks need a publicly trusted certificate, so they need a real domain,
 
 ### Windows Server with Apache 2.4
 
-Build and deploy the frontend to Apache's document root:
+Build and copy the frontend to Apache's document root with one command:
 
 ```powershell
 Push-Location frontend
-npm.cmd ci
-npm.cmd run build
+npm.cmd run deploy:apache
 Pop-Location
-
-New-Item -ItemType Directory -Path 'C:\Apache24\htdocs\myapp' -Force | Out-Null
-Copy-Item -Path 'frontend\dist\*' -Destination 'C:\Apache24\htdocs\myapp' -Recurse -Force
 ```
+
+The command builds the frontend, then copies `dist` to `C:\Apache24\htdocs\myapp`. To use a different Apache document root, pass it after `--`, for example `npm.cmd run deploy:apache -- -Destination 'D:\Apache24\htdocs\myapp'`.
 
 The [Apache configuration snippet](deploy/apache-windows.conf) serves the static frontend from `C:\Apache24\htdocs\myapp` and proxies `/api/*`, `/login`, and `/callback` to the single FastAPI backend on `127.0.0.1:8000`. The frontend calls same-origin `/api/*` URLs. Port 5173 is Vite's development server; it is not used for production deployment. Do not use the legacy Flask callback app in `backend/authcalllback` for this dashboard.
 

@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "deploy:apache": "npm run build && powershell -NoProfile -ExecutionPolicy Bypass -File ..\\deploy\\deploy-frontend.ps1",
     "lint": "oxlint",
     "preview": "vite preview"
   },
