@@ -40,7 +40,7 @@ Fill in at least these values:
 |---|---|
 | `TIKTOK_APP_KEY`, `TIKTOK_APP_SECRET` | From Partner Center → App & Service → your app |
 | `TIKTOK_AUTH_URL` | The full seller authorization link (or set `TIKTOK_SERVICE_ID` instead) |
-| `TIKTOK_REDIRECT_URI` | The redirect URL registered in Partner Center, e.g. `http://<server-ip>:8080/callback` |
+| `TIKTOK_REDIRECT_URI` | The redirect URL registered in Partner Center: `https://dataset-asean.e-genie.ai/callback` |
 | `FERNET_KEY` | The key generated above |
 | `ADMIN_TOKEN` | Optional static bearer secret. The dashboard now has a SQLite-backed email/password auth window by default; `ADMIN_TOKEN` can still be used as an alternative login method. |
 
@@ -82,14 +82,14 @@ python -m scripts.seed_demo --remove     # delete the demo account and its data
 
 **Option B: connect a real TikTok shop**
 
-Run the OAuth callback server on the host and port that `TIKTOK_REDIRECT_URI` points to (8080 by default):
+Run the backend; its OAuth routes are served by the same process as the API:
 
 ```bash
 cd backend
-python -m scripts.connect_shop serve
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open `http://<that-host>:8080/login` and click **Authorize**. The code is exchanged for tokens automatically, and the last 30 days are backfilled.
+Open `http://localhost:8000/login` and click **Authorize**. The code is exchanged for tokens automatically, and the last 30 days are backfilled.
 
 Other `connect_shop` commands:
 
@@ -137,9 +137,9 @@ Registration is only open on a fresh database to create the initial owner accoun
 
 Every connected seller gets their own account. Each shop under an account (one per country) is synced separately.
 
-1. Keep `python -m scripts.connect_shop serve` running on the host that `TIKTOK_REDIRECT_URI` points to.
-2. In the dashboard, open **Accounts & sync** and click **+ Connect account**. TikTok's authorization page opens in a new tab.
-3. Log in as the new seller and click **Authorize**. The callback stores the account, finds its shops, and backfills 30 days of orders and analytics.
+1. Keep the dashboard backend running; it serves `/login` and `/callback` alongside `/api/*`.
+2. In the dashboard, open **Accounts & sync** and click **+ Connect account**. TikTok's authorization page opens in a pop-up.
+3. Log in as the new seller and click **Authorize**. The production callback stores the account, finds its shops, closes the pop-up, and refreshes the dashboard while backfilling 30 days of orders and analytics.
 4. The new shops show up in the shop picker in the header, grouped by seller.
 
 On the Accounts page you can also:
@@ -176,10 +176,9 @@ cd backend && alembic upgrade head
 ## Deploying to a server
 
 1. Build the frontend with `cd frontend && npm run build`. The output goes to `frontend/dist/`. Serve it from any static host or your reverse proxy.
-2. Run the API without `--reload`, for example `uvicorn app.main:app --host 127.0.0.1 --port 8000`.
-3. Run `python -m scripts.connect_shop serve` on port 8080 so sellers can authorize.
-4. Put a TLS reverse proxy in front. It sends `/api/*` to port 8000 and everything else (`/login`, `/callback`) to port 8080. You can use [`deploy/Caddyfile`](deploy/Caddyfile) or [`deploy/nginx.conf`](deploy/nginx.conf).
-5. Set `ADMIN_TOKEN`, and set `CORS_ORIGINS` to the dashboard's real origin.
+2. Run one API process without `--reload`, for example `uvicorn app.main:app --host 127.0.0.1 --port 8000`. It serves the dashboard API and OAuth `/login` and `/callback` routes.
+3. Put a TLS reverse proxy in front. It forwards `/api/*`, `/login`, and `/callback` to port 8000. Use the same public host as the dashboard, `dataset-asean.e-genie.ai`; see [`deploy/Caddyfile`](deploy/Caddyfile), [`deploy/nginx.conf`](deploy/nginx.conf), or [`deploy/apache-windows.conf`](deploy/apache-windows.conf).
+4. Set `ADMIN_TOKEN`, and set `CORS_ORIGINS` to the dashboard's real origin.
 
 TikTok webhooks need a publicly trusted certificate, so they need a real domain, not a bare IP. The notes are in the Caddyfile.
 
@@ -197,21 +196,16 @@ New-Item -ItemType Directory -Path 'C:\Apache24\htdocs\myapp' -Force | Out-Null
 Copy-Item -Path 'frontend\dist\*' -Destination 'C:\Apache24\htdocs\myapp' -Recurse -Force
 ```
 
-The [Apache configuration snippet](deploy/apache-windows.conf) serves the static frontend from `C:\Apache24\htdocs\myapp`, proxies `/api/*` to the dashboard API on `127.0.0.1:8000`, and proxies `/login` and `/callback` to the OAuth callback service on `127.0.0.1:8001`. The frontend calls same-origin `/api/*` URLs. Port 5173 is Vite's development server; it is not used for production deployment. This repository's dashboard API is FastAPI; its callback helper is also available as a separate service. If retaining the legacy Flask callback app, run it on port 8001.
+The [Apache configuration snippet](deploy/apache-windows.conf) serves the static frontend from `C:\Apache24\htdocs\myapp` and proxies `/api/*`, `/login`, and `/callback` to the single FastAPI backend on `127.0.0.1:8000`. The frontend calls same-origin `/api/*` URLs. Port 5173 is Vite's development server; it is not used for production deployment. Do not use the legacy Flask callback app in `backend/authcalllback` for this dashboard.
 
-To run this repository's API and callback services instead, launch each from `backend` in separate terminals so they share the repository environment and database:
+Start the backend once from `backend`:
 
 ```powershell
 Push-Location backend
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-```powershell
-Push-Location backend
-.\.venv\Scripts\python.exe -m scripts.connect_shop serve --host 127.0.0.1 --port 8001
-```
-
-Use Uvicorn for this repository's FastAPI services; Waitress is for WSGI Flask applications. Set `TIKTOK_REDIRECT_URI=https://<your-host>/callback`. Keep ports 8000 and 8001 private; Apache alone should accept public HTTPS traffic. For unattended operation, run each process under a Windows service manager or Task Scheduler with the `backend` working directory and the same environment/database. In the existing Apache SSL virtual host, include `C:\path\to\repo\deploy\apache-windows.conf`. Keep the existing certificate directives and `<VirtualHost *:443>`. Ensure `mod_ssl`, `mod_proxy`, `mod_proxy_http`, and `mod_dir` are loaded.
+Set `TIKTOK_REDIRECT_URI=https://dataset-asean.e-genie.ai/callback` and register that exact URL in TikTok Partner Center. Keep port 8000 private; Apache alone should accept public HTTPS traffic and present a trusted certificate valid for `dataset-asean.e-genie.ai`. For unattended operation, run the backend under a Windows service manager or Task Scheduler with the `backend` working directory and `.env`. In the existing Apache SSL virtual host, include `C:\path\to\repo\deploy\apache-windows.conf`. Keep the existing certificate directives and `<VirtualHost *:443>`. Ensure `mod_ssl`, `mod_proxy`, `mod_proxy_http`, and `mod_dir` are loaded.
 
 Before editing Apache configuration, make a timestamped backup of every file you will change. For the common setup:
 
@@ -234,7 +228,7 @@ if ($LASTEXITCODE -eq 0) {
 }
 ```
 
-Verify on the server that `http://127.0.0.1:8000/api/health` returns `ok: true` and `http://127.0.0.1:8001/` responds, then check `https://<your-host>/` and `https://<your-host>/api/health` externally. The callback service uses the same database as the dashboard API.
+Verify on the server that `http://127.0.0.1:8000/api/health` returns `ok: true` and `http://127.0.0.1:8000/callback` returns the expected missing-code page, then check `https://<your-host>/` and `https://<your-host>/api/health` externally.
 
 ## Troubleshooting
 

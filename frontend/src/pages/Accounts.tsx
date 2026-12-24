@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Account, RevisionSummary, Shop, SyncApis, SyncRun, SyncSettings } from '../api'
 import { api, jsonBody, withShop } from '../api'
 import { ago, dateTime, flag } from '../format'
@@ -7,27 +7,64 @@ import { ago, dateTime, flag } from '../format'
 function ConnectCard() {
   const qc = useQueryClient()
   const [error, setError] = useState<string | null>(null)
-  const [pasted, setPasted] = useState('')
   const [done, setDone] = useState<string | null>(null)
-  const exchange = useMutation({
-    mutationFn: () => api<{ seller_name: string | null; shops: Shop[] }>('/api/auth/exchange', jsonBody('POST', { code: pasted })),
-    onSuccess: (r) => {
-      setError(null)
-      setPasted('')
-      setDone(`Connected ${r.seller_name ?? 'seller'} (${r.shops.length} shop(s)). Backfilling 30 days of orders now.`)
-      qc.invalidateQueries({ queryKey: ['accounts'] })
-      qc.invalidateQueries({ queryKey: ['shops'] })
-    },
-    onError: (e: Error) => { setDone(null); setError(e.message) },
-  })
+  const popup = useRef<Window | null>(null)
+  const callbackOrigin = useRef<string | null>(null)
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent<unknown>) => {
+      if (event.origin !== callbackOrigin.current || event.source !== popup.current) return
+      if (event.data === null || typeof event.data !== 'object' || !('type' in event.data)) return
+
+      if (event.data.type === 'tiktok-auth-complete') {
+        setError(null)
+        setDone('Seller account connected. Shops and order history are syncing.')
+        popup.current = null
+        callbackOrigin.current = null
+        qc.invalidateQueries({ queryKey: ['accounts'] })
+        qc.invalidateQueries({ queryKey: ['shops'] })
+      } else if (event.data.type === 'tiktok-auth-failed') {
+        setError('TikTok authorization did not complete. Please try again.')
+        popup.current = null
+        callbackOrigin.current = null
+      }
+    }
+
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [qc])
+
   const connect = useMutation({
     mutationFn: () => api<{ authorize_url: string; redirect_uri: string | null }>('/api/auth/connect'),
     onSuccess: (r) => {
-      setError(null)
-      window.open(r.authorize_url, '_blank', 'noopener')
+      const target = popup.current
+      if (!target || target.closed) {
+        setError('The TikTok sign-in window was closed before it could open. Please try again.')
+        popup.current = null
+        return
+      }
+      callbackOrigin.current = new URL(r.redirect_uri ?? 'http://localhost:8080/callback').origin
+      target.location.assign(r.authorize_url)
     },
-    onError: (e: Error) => setError(e.message),
+    onError: (e: Error) => {
+      popup.current?.close()
+      popup.current = null
+      callbackOrigin.current = null
+      setError(e.message)
+    },
   })
+
+  const startConnect = () => {
+    setError(null)
+    setDone(null)
+    const target = window.open('about:blank', '_blank')
+    if (!target) {
+      setError('Allow pop-ups for this site to connect a TikTok seller account.')
+      return
+    }
+    popup.current = target
+    connect.mutate()
+  }
 
   return (
     <div className="card p-4 text-sm space-y-3">
@@ -35,28 +72,14 @@ function ConnectCard() {
         <div>
           <h2 className="font-semibold mb-1">Connect a seller account</h2>
           <p className="muted max-w-2xl">
-            <b>1.</b> Click the button, sign in as the seller and click <b>Authorize</b>.{' '}
-            <b>2.</b> TikTok then opens a <code>…/callback?code=…</code> page. If that page doesn't load or doesn't say
-            "Authorization complete", copy its full address from the address bar and paste it below within a few minutes.
+            Sign in as the seller in the TikTok window and click <b>Authorize</b>. When authorization finishes,
+            this dashboard will refresh automatically.
           </p>
         </div>
-        <button className="btn btn-active" onClick={() => connect.mutate()} disabled={connect.isPending}>
+        <button className="btn btn-active" onClick={startConnect} disabled={connect.isPending}>
           {connect.isPending ? 'Opening…' : '+ Connect account'}
         </button>
       </div>
-      <form
-        className="flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault()
-          exchange.mutate()
-        }}
-      >
-        <input className="btn flex-1" placeholder="Paste the callback URL, e.g. https://…/callback?code=…"
-          value={pasted} onChange={(e) => setPasted(e.target.value)} />
-        <button className="btn" type="submit" disabled={exchange.isPending || !pasted.trim()}>
-          {exchange.isPending ? 'Connecting…' : 'Finish connect'}
-        </button>
-      </form>
       {done && <p style={{ color: 'var(--good)' }}>{done}</p>}
       {error && <p style={{ color: 'var(--critical)' }}>{error}</p>}
     </div>

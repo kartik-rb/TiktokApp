@@ -4,7 +4,7 @@
 In **Partner Center → App & Service → your app** (global Partner Center for SEA: `partner.tiktokshop.com`):
 
 1. **Basic information**: note the **App Key** and **App Secret**, and copy the **authorization link** (`https://services.tiktokshop.com/open/authorize?service_id=…`).
-2. **Redirect URL**: currently `http://<server-ip>:8080/callback`. That is a server we control, and the callback server (section 3A) must be running there while a seller authorizes.
+2. **Redirect URL**: `https://dataset-asean.e-genie.ai/callback`. This URL must be routed by the production TLS proxy to this repository's FastAPI callback service.
 3. **API scopes**: the app must have these packages approved:
    - Authorization: *Get Authorized Shops*
    - Order: *Get Order List*, *Get Order Detail*
@@ -19,7 +19,7 @@ Copy `.env.example` to `.env` at the repo root and fill in the following:
 TIKTOK_APP_KEY=...
 TIKTOK_APP_SECRET=...
 TIKTOK_AUTH_URL=https://services.tiktokshop.com/open/authorize?service_id=...
-TIKTOK_REDIRECT_URI=http://<server-ip>:8080/callback
+TIKTOK_REDIRECT_URI=https://dataset-asean.e-genie.ai/callback
 FERNET_KEY=...          # generate: python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"
 ADMIN_TOKEN=...         # any long random string; the dashboard asks for it
 ```
@@ -28,32 +28,23 @@ The short names from the original Flask script (`APP_KEY`, `APP_SECRET`, `AUTH_U
 
 ## 3. Connect the shop
 
-### A. Callback server (recommended)
-This replaces the original Flask `app.py` and keeps the same routes (`/`, `/login`, `/callback` on port 8080). The code is exchanged the moment TikTok redirects, so it cannot expire. Tokens go **encrypted into the database** instead of a plaintext `tokens.json`. Shops are discovered, and 30 days of orders are backfilled automatically.
+### A. Callback routes in the backend (recommended)
+This replaces the original Flask `app.py` in `backend/authcalllback`. The dashboard backend serves `/login` and `/callback` in the same process as `/api/*`; there is no separate callback process to start. The code is exchanged the moment TikTok redirects, so it cannot expire. Tokens go **encrypted into the database** instead of a plaintext `tokens.json`. Shops are discovered, and 30 days of orders are backfilled automatically.
 
-Run it **on the machine the Redirect URL points to**, with the project and the same `.env` and `DATABASE_URL` as the dashboard backend.
+Run the dashboard backend on the machine the Redirect URL points to, with the project `.env` and database configured.
 
-The redirect URL is now `https://56.68.12.81/callback`, which is HTTPS on port 443. TLS is terminated by a reverse proxy, and the callback server listens on `127.0.0.1:8080` behind it:
+The redirect URL is `https://dataset-asean.e-genie.ai/callback`, which is HTTPS on port 443. TLS is terminated by a reverse proxy, which forwards API and callback requests to the same backend on `127.0.0.1:8000`:
 
-```bash
-# on the server
-cd backend
-python -m scripts.connect_shop serve                       # https redirect -> listens on :8080 behind the proxy
-PUBLIC_HOST=56.68.12.81 caddy run --config ../deploy/Caddyfile   # or use deploy/nginx.conf
+```powershell
+# On Windows Server, start from the backend folder:
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-The proxy routes `/login` and `/callback` to the callback server (:8080), and `/api/*` to the dashboard API (:8000, which includes webhooks). Open port 443 in the server firewall or security group.
+Configure the TLS proxy for `dataset-asean.e-genie.ai` with a publicly trusted certificate. It routes `/login`, `/callback`, and `/api/*` to `127.0.0.1:8000`. Only the proxy should be publicly reachable on port 443; keep port 8000 private.
 
-To skip the proxy, you can serve HTTPS directly. Binding port 443 needs root or `setcap`:
-```bash
-python -m scripts.connect_shop serve --ssl-certfile cert.pem --ssl-keyfile key.pem   # binds :443
-```
+In **Partner Center**, register the exact redirect URL `https://dataset-asean.e-genie.ai/callback`. In the dashboard, **Accounts & sync → Connect account** opens TikTok in a pop-up; after authorization, the callback stores the account, closes the pop-up, and refreshes the dashboard. There is no need to copy the callback URL or code.
 
-**Certificate on a bare IP:** without a domain, the certificate is self-signed (`tls internal` in Caddy, or the `openssl` command in `deploy/nginx.conf`). The seller's browser shows a warning once when TikTok redirects to `/callback`. Click through it and the code is still delivered. TikTok **webhooks** do need a publicly trusted certificate, so point a domain at the server before enabling them.
-
-Then the seller opens `https://56.68.12.81/login`, which redirects to TikTok. They click **Authorize** and land on `/callback`, which shows "Authorization complete" and lists the connected shops.
-
-> The callback server and the API must share one database. Run both on the server and point `DATABASE_URL` at the same Postgres. With SQLite, use the same `backend/tiktok.db` file.
+> OAuth callbacks and the API now run in one process, so they use the same configured database automatically.
 
 ### B. Already have a `tokens.json` from the old Flask script
 ```bash
