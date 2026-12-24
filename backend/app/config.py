@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     tiktok_service_id: str = ""
     # Full seller authorization link from Partner Center (…/open/authorize?service_id=…). Takes precedence.
     tiktok_auth_url: str = Field(default="", validation_alias=AliasChoices("TIKTOK_AUTH_URL", "AUTH_URL"))
-    # Redirect URL registered in Partner Center; the callback server listens on its port and path.
+    # Redirect URL registered in Partner Center; app.main serves its path in the API process.
     tiktok_redirect_uri: str = Field(default="", validation_alias=AliasChoices("TIKTOK_REDIRECT_URI", "REDIRECT_URI"))
     tiktok_api_base: str = "https://open-api.tiktokglobalshop.com"
     tiktok_auth_base: str = "https://auth.tiktok-shops.com"

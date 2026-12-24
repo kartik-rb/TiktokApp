@@ -33,7 +33,7 @@ def build_authorize_url(state: str | None = None) -> tuple[str, str]:
 
 
 def callback_bind() -> tuple[int, str]:
-    """(port, path) the callback server should listen on, derived from REDIRECT_URI."""
+    """(port, path) derived from REDIRECT_URI for the optional standalone callback server."""
     u = urlparse(settings.tiktok_redirect_uri or "http://localhost:8080/callback")
     return u.port or (443 if u.scheme == "https" else 80), u.path or "/callback"
 

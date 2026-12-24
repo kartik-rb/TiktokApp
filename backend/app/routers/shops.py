@@ -89,7 +89,7 @@ async def list_shops(session: AsyncSession = Depends(get_session)):
 async def connect_link():
     """TikTok seller authorization link for connecting another account.
 
-    TikTok redirects back to TIKTOK_REDIRECT_URI, which is served by `scripts.connect_shop serve`:
+    TikTok redirects back to TIKTOK_REDIRECT_URI, served by the main FastAPI app:
     it exchanges the code, stores the account, discovers its shops and starts the backfill.
     """
     try:
@@ -105,11 +105,7 @@ class CodeExchange(BaseModel):
 
 @router.post("/auth/exchange")
 async def exchange_code(body: CodeExchange, background: BackgroundTasks, session: AsyncSession = Depends(get_session)):
-    """Finish a connect without the callback server: paste the redirect URL (or code) from the browser.
-
-    Useful when TIKTOK_REDIRECT_URI points at a server that isn't running, or at another machine.
-    Codes expire within minutes, so paste it right after authorizing.
-    """
+    """Exchange an authorization code directly; primarily useful for CLI/manual recovery."""
     if not body.code.strip():
         raise HTTPException(status_code=400, detail="paste the URL TikTok redirected you to, or the code")
     try:

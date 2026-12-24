@@ -31,7 +31,7 @@ async def test_exchange_pasted_redirect_url(session, tt, monkeypatch):
         return_value=httpx.Response(200, json=tt_ok({"shops": [{"id": "7001", "name": "S", "region": "MY", "cipher": "c"}]}))
     )
     async with client() as c:
-        r = await c.post("/api/auth/exchange", json={"code": "https://56.68.12.81/callback?code=PASTED&state=x"})
+        r = await c.post("/api/auth/exchange", json={"code": "https://dataset-asean.e-genie.ai/callback?code=PASTED&state=x"})
         assert r.status_code == 200, r.text
         assert r.json()["shops"][0]["currency"] == "MYR"
         assert (await c.post("/api/auth/exchange", json={"code": "  "})).status_code == 400

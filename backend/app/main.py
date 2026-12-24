@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from app.auth_server import build_router as build_auth_router
 from app.config import settings
 from app.routers import auth, metrics, settings as settings_router, shops, webhooks
 from app.scheduler import build_scheduler
@@ -41,6 +42,7 @@ app.include_router(shops.router)
 app.include_router(metrics.router)
 app.include_router(webhooks.router)
 app.include_router(settings_router.router)
+app.include_router(build_auth_router(include_home=False))
 
 
 @app.get("/api/health")

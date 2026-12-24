@@ -1,6 +1,6 @@
 """Connect a TikTok Shop seller account from the command line (see docs/02-tiktok-setup.md).
 
-    python -m scripts.connect_shop serve               # callback server on REDIRECT_URI (auto-exchange) - recommended
+    python -m scripts.connect_shop serve               # optional standalone callback server; app.main includes callback routes
     python -m scripts.connect_shop url                 # print the seller authorization link
     python -m scripts.connect_shop exchange [CODE|URL] # exchange code -> tokens, discover shops, backfill
     python -m scripts.connect_shop import-tokens [tokens.json]  # import output of the original Flask app.py
@@ -92,7 +92,7 @@ async def cmd_serve(args: argparse.Namespace) -> None:
         mode = f"HTTPS directly on :{port}"
     elif redirect.scheme == "https":
         # Typical: nginx/Caddy terminates TLS on 443 and proxies to us.
-        port = args.port or 8080
+        port = args.port or 8001
         mode = f"plain HTTP on :{port} - a TLS reverse proxy must forward {redirect.netloc}{path} to 127.0.0.1:{port}"
     else:
         port = args.port or public_port
@@ -153,7 +153,7 @@ async def main() -> None:
     ex.add_argument("--days", type=int, default=30)
     ex.add_argument("--no-backfill", action="store_true")
     ex.set_defaults(fn=cmd_exchange)
-    sv = sub.add_parser("serve", help="run the OAuth callback server on REDIRECT_URI's port")
+    sv = sub.add_parser("serve", help="run only the OAuth callback server (standalone; normally use app.main)")
     sv.add_argument("--host", default="0.0.0.0")
     sv.add_argument("--port", type=int, default=None, help="local port (default: 8080 behind a TLS proxy for https redirects)")
     sv.add_argument("--ssl-certfile", default=None, help="serve HTTPS directly with this certificate")

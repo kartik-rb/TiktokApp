@@ -33,6 +33,16 @@ async def test_endpoints_smoke(session, shop):
         assert len((await c.get("/api/metrics/daily?days=7")).json()["days"]) == 7
 
 
+async def test_main_app_serves_oauth_routes(session):
+    async with client() as c:
+        login = await c.get("/login", follow_redirects=False)
+        callback = await c.get("/callback")
+    assert login.status_code == 307
+    assert login.headers["location"].startswith("https://services.tiktokshop.com/open/authorize?")
+    assert callback.status_code == 400
+    assert "tiktok-auth-failed" in callback.text
+
+
 async def test_webhook_flow(session, tt, shop):
     tt.get(url__regex=rf"{API}/order/202309/orders\?.*").mock(
         return_value=httpx.Response(200, json=tt_ok({"orders": [make_order("555", status="AWAITING_SHIPMENT")]}))

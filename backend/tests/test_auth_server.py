@@ -19,7 +19,7 @@ def test_auth_url_setting_takes_precedence(monkeypatch):
 def test_callback_bind_from_redirect_uri(monkeypatch):
     monkeypatch.setattr(settings, "tiktok_redirect_uri", "http://1.2.3.4:8080/callback")
     assert auth_flow.callback_bind() == (8080, "/callback")
-    monkeypatch.setattr(settings, "tiktok_redirect_uri", "https://56.68.12.81/callback")
+    monkeypatch.setattr(settings, "tiktok_redirect_uri", "https://dataset-asean.e-genie.ai/callback")
     assert auth_flow.callback_bind() == (443, "/callback")
 
 
@@ -43,8 +43,10 @@ async def test_callback_server_exchanges_code(session, tt, monkeypatch):
         r = await c.get("/login")
         assert r.status_code == 307 and r.headers["location"].startswith("https://services.tiktokshop.com/open/authorize?service_id=999&state=")
         assert (await c.get("/callback")).status_code == 400
+        assert "tiktok-auth-failed" in (await c.get("/callback")).text
         r = await c.get("/callback", params={"code": "CODE1", "state": "x"})
         assert r.status_code == 200 and "Authorization complete" in r.text and "My ID Shop" in r.text
+        assert "tiktok-auth-complete" in r.text and "window.close()" in r.text
 
     assert dict(tok.calls.last.request.url.params)["auth_code"] == "CODE1"
     session.expire_all()
